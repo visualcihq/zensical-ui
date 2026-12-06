@@ -1,0 +1,51 @@
+# Builds the UI, builds the Zensical documentation with it, and sends
+# screenshots of a set of its pages and of the search results, in light and
+# dark mode, to VisualCI, which compares each one with the approved version and
+# shows what changed for review.
+name: VisualCI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  screenshots:
+    runs-on: ubuntu-latest
+    env:
+      VISUALCI_OUT: ${{ github.workspace }}/visualci-out
+      # The documentation the screenshots are taken of, at a fixed commit.
+      DOCS_COMMIT: c6164bd30bfce2358b0814a3c82c9488890e95c8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: |
+          pip install zensical playwright
+          pip install --no-deps --force-reinstall .
+          python -m playwright install --with-deps chromium
+      - run: |
+          git clone https://github.com/zensical/docs "$RUNNER_TEMP/docs"
+          git -C "$RUNNER_TEMP/docs" checkout "$DOCS_COMMIT"
+          cd "$RUNNER_TEMP/docs" && zensical build -f mkdocs.yml
+      - run: python tests/visualci/screenshots.py "$RUNNER_TEMP/docs/site"
+      - run: ls visualci-out | wc -l
+      - uses: DocSpring/visualci/clients/github-action@v0.2.32
+        with:
+          token: ${{ secrets.VISUALCI_TOKEN }}
+          upload: visualci-out
